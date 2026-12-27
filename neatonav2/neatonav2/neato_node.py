@@ -6,6 +6,7 @@ from geometry_msgs.msg import TransformStamped, Twist
 from neato_interfaces.srv import LidarOnOff
 from sensor_msgs.msg import LaserScan
 from sensor_msgs.msg import JointState
+from std_msgs.msg import Float32
 from .neato_driver import *
 import serial
 import math
@@ -27,6 +28,8 @@ class neato_node(rclpy.node.Node):
         self.declare_parameter('enable_odom', True)
         self.declare_parameter('enable_scan', True)
         self.declare_parameter('enable_joint', True)
+        self.declare_parameter('vacuum_topic', '/vacuum_motor')
+        self.declare_parameter('max_vacuum_percent', 100.0)
   
         self.get_logger().info('base_frame: '+ self.get_parameter('base_frame').get_parameter_value()._string_value)
         self.get_logger().info('odom_frame: '+ self.get_parameter('odom_frame').get_parameter_value()._string_value)
@@ -39,6 +42,7 @@ class neato_node(rclpy.node.Node):
         self.get_logger().info('enable_odom: '+ str(self.get_parameter('enable_odom').get_parameter_value().bool_value))
         self.get_logger().info('enable_scan: '+ str(self.get_parameter('enable_scan').get_parameter_value().bool_value))
         self.get_logger().info('enable_joint: '+ str(self.get_parameter('enable_joint').get_parameter_value().bool_value))
+        self.get_logger().info('vacuum_topic: ' + self.get_parameter('vacuum_topic').get_parameter_value().string_value)
   
         self.left_wheel_pos_prev = 0
         self.right_wheel_pos_prev = 0
@@ -69,6 +73,10 @@ class neato_node(rclpy.node.Node):
         self.init_lidar_service()    
    
         self.cmd_sub = self.create_subscription(Twist, '/cmd_vel', self.cmd_callback, 1)
+        vacuum_topic = self.get_parameter('vacuum_topic').get_parameter_value().string_value
+        self.vacuum_sub = self.create_subscription(
+            Float32, vacuum_topic, self.vacuum_callback, 1)
+        self.vacuum_percent = 0.0
  
     def init_joint(self):
         self.wheel_pub = self.create_publisher(JointState, '/joint_states', 1)
@@ -212,6 +220,29 @@ class neato_node(rclpy.node.Node):
     
     def cmd_callback(self, cmdvel):
         self.cmd_vel = cmdvel
+
+    def vacuum_callback(self, command):
+        """Handle a one-degree-of-freedom vacuum motor command."""
+        try:
+            percent = float(command.data)
+        except (AttributeError, TypeError, ValueError):
+            self.get_logger().error('received an invalid vacuum motor command')
+            return
+
+        if not math.isfinite(percent):
+            self.get_logger().error('received a non-finite vacuum motor command')
+            return
+
+        max_percent = float(
+            self.get_parameter('max_vacuum_percent')
+            .get_parameter_value().double_value
+        )
+        max_percent = min(max(max_percent, 0.0), 100.0)
+        percent = min(max(percent, 0.0), max_percent)
+        percent_int = int(round(percent))
+
+        self.vacuum_percent = float(percent_int)
+        SetMotorVacuum(percent=percent_int)
   
     def handle_cmd_vel(self):
         wheel_track=self.get_parameter('wheel_track').get_parameter_value()._double_value

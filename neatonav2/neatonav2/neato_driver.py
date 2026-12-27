@@ -800,13 +800,33 @@ def SetMotorVacuum(percent=None, rpm=None):
         percent (int, optional): Percent duty of the vacuum motor. Defaults to None.
     """
 
-    vacuumOnOff = "VacuumOff"
+    if percent is not None:
+        try:
+            percent = int(percent)
+        except (TypeError, ValueError):
+            raise ValueError("vacuum percent must be an integer")
+        if percent < 0 or percent > 100:
+            raise ValueError("vacuum percent must be between 0 and 100")
+        if percent == 0:
+            __write("SetMotor VacuumOff")
+        else:
+            __write("SetMotor VacuumOn")
+        return
 
-    if rpm or percent:
-        vacuumOnOff = "VacuumOn"
+    if rpm is not None:
+        try:
+            rpm = int(rpm)
+        except (TypeError, ValueError):
+            raise ValueError("vacuum rpm must be an integer")
+        if rpm < 0:
+            raise ValueError("vacuum rpm must be non-negative")
+        if rpm == 0:
+            __write("SetMotor VacuumOff")
+        else:
+            __write("SetMotor VacuumOn")
+        return
 
-    __write("SetMotor " + vacuumOnOff)
-    return
+    __write("SetMotor VacuumOff")
 
 
 def SetMotorWheelsEnable(rWheel=True, lWheel=True):
