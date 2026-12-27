@@ -3,9 +3,12 @@ from rclpy.node import Node
 from nav_msgs.msg import Odometry
 from tf2_ros.transform_broadcaster import TransformBroadcaster
 from geometry_msgs.msg import TransformStamped, Twist
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from neato_interfaces.srv import BrushOnOff, LidarOnOff
-from sensor_msgs.msg import LaserScan
-from sensor_msgs.msg import JointState
+from sensor_msgs.msg import (
+    BatteryState, Imu, JointState, LaserScan, Range, Temperature
+)
+from std_msgs.msg import Bool
 from .neato_driver import *
 import serial
 import math
@@ -67,6 +70,7 @@ class neato_node(rclpy.node.Node):
         if self.useLaser:
             self.init_laser()
 
+        self.init_sensors()
         self.init_lidar_service()
         self.init_brush_service()
    
@@ -112,6 +116,150 @@ class neato_node(rclpy.node.Node):
         self.scan.angle_increment = math.pi / 180.0
         self.scan.range_min = 0.016
         self.scan.range_max = 6.0
+
+    def init_sensors(self):
+        qos = rclpy.qos.qos_profile_sensor_data
+        self.battery_pub = self.create_publisher(
+            BatteryState, '/battery_state', qos)
+        self.imu_pub = self.create_publisher(Imu, '/imu/data', qos)
+        self.analog_pub = self.create_publisher(
+            DiagnosticArray, '/neato/analog_sensors', qos)
+        self.range_publishers = {
+            'WallSensorInMM': self.create_publisher(
+                Range, '/range/wall', qos),
+            'LeftDropInMM': self.create_publisher(
+                Range, '/range/drop_left', qos),
+            'RightDropInMM': self.create_publisher(
+                Range, '/range/drop_right', qos),
+        }
+        self.temperature_publishers = {
+            'BatteryTemp0InC': self.create_publisher(
+                Temperature, '/battery/temperature_0', qos),
+            'BatteryTemp1InC': self.create_publisher(
+                Temperature, '/battery/temperature_1', qos),
+        }
+        self.digital_publishers = {}
+        self.bumper_publishers = {
+            'LSIDEBIT': self.create_publisher(
+                Bool, '/bumper/left_side', qos),
+            'LFRONTBIT': self.create_publisher(
+                Bool, '/bumper/left_front', qos),
+            'RSIDEBIT': self.create_publisher(
+                Bool, '/bumper/right_side', qos),
+            'RFRONTBIT': self.create_publisher(
+                Bool, '/bumper/right_front', qos),
+        }
+
+    def publish_sensors(self):
+        analog = GetAnalogSensors()
+        digital = GetDigitalSensors()
+        accel = GetAccel()
+        charger = GetCharger()
+        stamp = self.get_clock().now().to_msg()
+
+        battery = BatteryState()
+        battery.header.stamp = stamp
+        battery.header.frame_id = self.get_parameter(
+            'base_frame').get_parameter_value().string_value
+        voltage = analog.get('BatteryVoltageInmV')
+        current = analog.get('CurrentInmA')
+        battery.voltage = (
+            voltage / 1000.0 if voltage is not None else float('nan'))
+        battery.current = (
+            current / 1000.0 if current is not None else float('nan'))
+        battery.charge = float('nan')
+        battery.capacity = float('nan')
+        battery.design_capacity = float('nan')
+        fuel_percent = charger.get('FuelPercent')
+        if fuel_percent is not None:
+            battery.percentage = fuel_percent / 100.0
+        else:
+            battery.percentage = float('nan')
+        battery.present = voltage is not None and voltage > 0
+        if 'ChargingActive' not in charger:
+            battery.power_supply_status = (
+                BatteryState.POWER_SUPPLY_STATUS_UNKNOWN)
+        elif charger['ChargingActive']:
+            battery.power_supply_status = (
+                BatteryState.POWER_SUPPLY_STATUS_CHARGING)
+        else:
+            battery.power_supply_status = (
+                BatteryState.POWER_SUPPLY_STATUS_NOT_CHARGING)
+        battery.power_supply_health = (
+            BatteryState.POWER_SUPPLY_HEALTH_UNSPEC_FAILURE
+            if charger.get('BatteryFailure', False)
+            else BatteryState.POWER_SUPPLY_HEALTH_UNKNOWN
+        )
+        self.battery_pub.publish(battery)
+
+        imu = Imu()
+        imu.header.stamp = stamp
+        imu.header.frame_id = self.get_parameter(
+            'base_frame').get_parameter_value().string_value
+        imu.orientation_covariance[0] = -1.0
+        imu.angular_velocity_covariance[0] = -1.0
+        imu.linear_acceleration_covariance[0] = -1.0
+        for index, axis in enumerate(('XInG', 'YInG', 'ZInG')):
+            value = accel.get(axis)
+            if value is not None:
+                imu.linear_acceleration[index] = value * 9.80665
+        self.imu_pub.publish(imu)
+
+        diagnostics = DiagnosticArray()
+        diagnostics.header.stamp = stamp
+        status = DiagnosticStatus()
+        status.name = 'neato/analog_sensors'
+        status.hardware_id = 'neato'
+        status.level = DiagnosticStatus.OK
+        status.message = 'Analog sensor readings'
+        for key, value in analog.items():
+            item = KeyValue()
+            item.key = key
+            item.value = str(value)
+            status.values.append(item)
+        diagnostics.status.append(status)
+        self.analog_pub.publish(diagnostics)
+
+        for key, publisher in self.range_publishers.items():
+            value = analog.get(key)
+            if value is not None:
+                reading = Range()
+                reading.header.stamp = stamp
+                reading.header.frame_id = self.get_parameter(
+                    'base_frame').get_parameter_value().string_value
+                reading.radiation_type = Range.INFRARED
+                reading.field_of_view = 0.0
+                reading.min_range = 0.0
+                reading.max_range = float('inf')
+                reading.range = value / 1000.0
+                publisher.publish(reading)
+
+        for key, publisher in self.temperature_publishers.items():
+            value = analog.get(key)
+            if value is not None:
+                reading = Temperature()
+                reading.header.stamp = stamp
+                reading.header.frame_id = self.get_parameter(
+                    'base_frame').get_parameter_value().string_value
+                reading.temperature = float(value)
+                publisher.publish(reading)
+
+        for key, value in digital.items():
+            publisher = self.digital_publishers.get(key)
+            if publisher is None:
+                publisher = self.create_publisher(
+                    Bool, '/sensors/digital/' + key.lower(),
+                    rclpy.qos.qos_profile_sensor_data)
+                self.digital_publishers[key] = publisher
+            reading = Bool()
+            reading.data = value
+            publisher.publish(reading)
+
+            bumper_publisher = self.bumper_publishers.get(key)
+            if bumper_publisher is not None:
+                bumper = Bool()
+                bumper.data = not value
+                bumper_publisher.publish(bumper)
     
     def lidar_srv_callback(self, request, response):
         self.get_logger().info('Request received, Lidar: %d' % (request.lidar_enable))
@@ -316,6 +464,7 @@ def main(args=None):
         try:
             rclpy.spin_once(node, timeout_sec=0.3)
             node.handle_brush()
+            node.publish_sensors()
             if node.useOdom:
                 node.odomPub()
             if node.useLaser:

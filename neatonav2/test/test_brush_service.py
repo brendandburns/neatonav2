@@ -11,6 +11,10 @@ def load_node():
     package.__path__ = []
     driver = types.ModuleType('neatonav2.neato_driver')
     driver.SetMotorBrush = MagicMock()
+    driver.GetAnalogSensors = MagicMock()
+    driver.GetDigitalSensors = MagicMock()
+    driver.GetAccel = MagicMock()
+    driver.GetCharger = MagicMock()
     rclpy = MagicMock()
     rclpy.node.Node = object
     modules = {
@@ -18,6 +22,8 @@ def load_node():
         'neatonav2.neato_driver': driver,
         'rclpy': rclpy,
         'rclpy.node': rclpy.node,
+        'diagnostic_msgs': MagicMock(),
+        'diagnostic_msgs.msg': MagicMock(),
         'nav_msgs': MagicMock(),
         'nav_msgs.msg': MagicMock(),
         'tf2_ros': MagicMock(),
@@ -28,6 +34,8 @@ def load_node():
         'neato_interfaces.srv': MagicMock(),
         'sensor_msgs': MagicMock(),
         'sensor_msgs.msg': MagicMock(),
+        'std_msgs': MagicMock(),
+        'std_msgs.msg': MagicMock(),
         'serial': MagicMock(),
         'numpy': MagicMock(),
     }
@@ -89,6 +97,7 @@ class BrushServiceTest(unittest.TestCase):
         rclpy.spin_once.side_effect = lambda *args, **kwargs: self.request(True)
         self.node.useOdom = False
         self.node.useLaser = False
+        self.node.publish_sensors = MagicMock()
         self.node.handle_cmd_vel = MagicMock()
         self.node.destroy_node = MagicMock()
         self.module.SetLED = MagicMock()
@@ -101,6 +110,96 @@ class BrushServiceTest(unittest.TestCase):
         with patch.object(self.module, 'neato_node', return_value=self.node):
             self.module.main()
         self.module.SetMotorBrush.assert_called_once_with(True, 1200)
+        self.node.publish_sensors.assert_called_once()
+
+
+class SensorPublisherTest(unittest.TestCase):
+    def setUp(self):
+        self.module = load_node()
+
+        class RangeMessage:
+            INFRARED = 1
+
+            def __init__(self):
+                self.header = types.SimpleNamespace()
+
+        self.module.Range = RangeMessage
+
+        class ImuMessage:
+            def __init__(self):
+                self.header = types.SimpleNamespace()
+                self.orientation_covariance = [0.0] * 9
+                self.angular_velocity_covariance = [0.0] * 9
+                self.linear_acceleration_covariance = [0.0] * 9
+                self.linear_acceleration = [0.0] * 3
+
+        self.module.Imu = ImuMessage
+        self.node = self.module.neato_node.__new__(self.module.neato_node)
+        self.publishers = {}
+
+        def create_publisher(msg_type, topic, qos):
+            return self.publishers.setdefault(topic, MagicMock())
+
+        self.node.create_publisher = MagicMock(
+            side_effect=create_publisher)
+        self.node.get_parameter = MagicMock(
+            return_value=types.SimpleNamespace(
+                get_parameter_value=lambda: types.SimpleNamespace(
+                    string_value='base_link')))
+        self.node.get_clock = MagicMock(
+            return_value=types.SimpleNamespace(
+                now=lambda: types.SimpleNamespace(
+                    to_msg=lambda: 'test-stamp')))
+        self.node.init_sensors()
+
+    def test_publishes_battery_imu_ranges_temperatures_and_raw_analog(self):
+        self.module.GetAnalogSensors.return_value = {
+            'BatteryVoltageInmV': 3792,
+            'CurrentInmA': 87,
+            'WallSensorInMM': 40,
+            'LeftDropInMM': 71,
+            'RightDropInMM': 65,
+            'BatteryTemp0InC': 28,
+        }
+        self.module.GetDigitalSensors.return_value = {}
+        self.module.GetAccel.return_value = {
+            'XInG': 0.024, 'YInG': 0.016, 'ZInG': 1.016}
+        self.module.GetCharger.return_value = {
+            'FuelPercent': 75, 'ChargingActive': True}
+
+        self.node.publish_sensors()
+
+        battery = self.publishers['/battery_state'].publish.call_args.args[0]
+        self.assertEqual(battery.voltage, 3.792)
+        self.assertEqual(battery.current, 0.087)
+        self.assertEqual(battery.percentage, 0.75)
+        self.assertTrue(battery.present)
+        imu = self.publishers['/imu/data'].publish.call_args.args[0]
+        self.assertAlmostEqual(
+            imu.linear_acceleration[2], 1.016 * 9.80665)
+        wall = self.publishers['/range/wall'].publish.call_args.args[0]
+        self.assertEqual(wall.range, 0.04)
+        temperature = self.publishers[
+            '/battery/temperature_0'].publish.call_args.args[0]
+        self.assertEqual(temperature.temperature, 28.0)
+        self.publishers['/neato/analog_sensors'].publish.assert_called_once()
+
+    def test_publishes_digital_inputs_and_active_low_bumpers(self):
+        self.module.GetAnalogSensors.return_value = {}
+        self.module.GetDigitalSensors.return_value = {
+            'LSIDEBIT': True, 'LFRONTBIT': False, 'SNSR_DUSTBIN_IS_IN': True}
+        self.module.GetAccel.return_value = {}
+        self.module.GetCharger.return_value = {}
+
+        self.node.publish_sensors()
+
+        self.publishers['/bumper/left_side'].publish.assert_called_once()
+        bumper = self.publishers[
+            '/bumper/left_front'].publish.call_args.args[0]
+        self.assertTrue(bumper.data)
+        digital = self.publishers[
+            '/sensors/digital/snsr_dustbin_is_in'].publish.call_args.args[0]
+        self.assertTrue(digital.data)
 
 
 if __name__ == '__main__':
