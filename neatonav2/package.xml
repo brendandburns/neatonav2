@@ -8,11 +8,13 @@
   <license>TODO: License declaration</license>
 
   <depend>rclpy</depend>
+  <depend>diagnostic_msgs</depend>
   <depend>nav_msgs</depend>
   <depend>python3-numpy</depend>
   <depend>python3-serial</depend>
   <depend>geometry_msgs</depend>
   <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
   <depend>robot_state_publisher</depend>
   <depend>rviz2</depend>
   <depend>nav2_bringup</depend>

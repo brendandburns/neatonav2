@@ -30,6 +30,17 @@ Know what port the neato is on ex. /dev/ttyACM0
 Run Driver:
 ros2 launch neatonav2 base_launch.py neato_port:=<your_port> (default /dev/ttyACM0)
 
+Sensor readings are polled by the base driver and published on `/battery_state`
+(`sensor_msgs/BatteryState`), `/imu/data` (`sensor_msgs/Imu`, accelerometer
+only), `/range/wall`, `/range/drop_left`, and `/range/drop_right`
+(`sensor_msgs/Range`), and `/battery/temperature_0` and
+`/battery/temperature_1` (`sensor_msgs/Temperature`). All raw analog readings
+are also available on `/neato/analog_sensors` (`diagnostic_msgs/DiagnosticArray`).
+Each digital input is published as a `std_msgs/Bool` under
+`/sensors/digital/`; the four bumper bit signals are additionally published on
+`/bumper/left_side`, `/bumper/left_front`, `/bumper/right_side`, and
+`/bumper/right_front`, where `true` means contact detected.
+
 Run SLAM:
 ros2 launch neatonav2 slam_launch.py
 
