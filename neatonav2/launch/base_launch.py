@@ -21,6 +21,8 @@ def generate_launch_description():
     enable_odom = LaunchConfiguration('enable_odom')
     enable_laser = LaunchConfiguration('enable_scan')
     enable_joint = LaunchConfiguration('enable_wheel_joint')
+    vacuum_topic = LaunchConfiguration('vacuum_topic')
+    max_vacuum_percent = LaunchConfiguration('max_vacuum_percent')
     
     with open(default_model_path, 'r') as infp:
         robot_desc = infp.read()
@@ -81,6 +83,15 @@ def generate_launch_description():
         default_value='True',
         description='enable/disable live wheel joint publishing'
     )  
+    vacuum_command_topic = DeclareLaunchArgument(
+        'vacuum_topic',
+        default_value='/vacuum_motor',
+        description='topic for 1DOF vacuum motor commands')
+
+    vacuum_limit = DeclareLaunchArgument(
+        'max_vacuum_percent',
+        default_value='100.0',
+        description='maximum vacuum motor command percentage')
     
     bringup_cmd_group = GroupAction([
         launch_ros.actions.Node(
@@ -105,7 +116,9 @@ def generate_launch_description():
                         {'max_z_speed': neato_max_z},
                         {'enable_odom': enable_odom},
                         {'enable_scan': enable_laser},
-                        {'enable_joint': enable_joint}]
+                        {'enable_joint': enable_joint},
+                        {'vacuum_topic': vacuum_topic},
+                        {'max_vacuum_percent': max_vacuum_percent}]
         ),
     ])
     
@@ -121,6 +134,8 @@ def generate_launch_description():
     ld.add_action(use_odom)
     ld.add_action(use_laser)
     ld.add_action(use_joint)
+    ld.add_action(vacuum_command_topic)
+    ld.add_action(vacuum_limit)
     ld.add_action(bringup_cmd_group)
 
     return ld
