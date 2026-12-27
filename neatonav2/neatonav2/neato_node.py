@@ -3,7 +3,7 @@ from rclpy.node import Node
 from nav_msgs.msg import Odometry
 from tf2_ros.transform_broadcaster import TransformBroadcaster
 from geometry_msgs.msg import TransformStamped, Twist
-from neato_interfaces.srv import LidarOnOff
+from neato_interfaces.srv import BrushOnOff, LidarOnOff
 from sensor_msgs.msg import LaserScan
 from sensor_msgs.msg import JointState
 from .neato_driver import *
@@ -52,6 +52,7 @@ class neato_node(rclpy.node.Node):
         self.delta_left_wheel = 0
         self.delta_right_wheel = 0
         self.cmd_vel = None
+        self.pending_brush = None
         self.max_x_speed = self.get_parameter('max_x_speed').get_parameter_value()._double_value
         self.max_z_speed = self.get_parameter('max_z_speed').get_parameter_value()._double_value
   
@@ -66,7 +67,8 @@ class neato_node(rclpy.node.Node):
         if self.useLaser:
             self.init_laser()
 
-        self.init_lidar_service()    
+        self.init_lidar_service()
+        self.init_brush_service()
    
         self.cmd_sub = self.create_subscription(Twist, '/cmd_vel', self.cmd_callback, 1)
  
@@ -80,6 +82,19 @@ class neato_node(rclpy.node.Node):
 
     def init_lidar_service(self) :
         self.lidar_srv = self.create_service(LidarOnOff, 'neato_node/lidar_on_off', self.lidar_srv_callback, qos_profile=rclpy.qos.qos_profile_services_default)   
+
+    def init_brush_service(self):
+        self.brush_srv = self.create_service(BrushOnOff, 'brush', self.brush_srv_callback, qos_profile=rclpy.qos.qos_profile_services_default)
+
+    def brush_srv_callback(self, request, response):
+        self.pending_brush = request.brush_enable
+        response.success = True
+        return response
+
+    def handle_brush(self):
+        if self.pending_brush is not None:
+            SetMotorBrush(self.pending_brush, 1200 if self.pending_brush else None)
+            self.pending_brush = None
 
     def init_odom(self):
         self.odom_pub = self.create_publisher(Odometry, '/odom', 1)
@@ -300,13 +315,17 @@ def main(args=None):
     while rclpy.ok():
         try:
             rclpy.spin_once(node, timeout_sec=0.3)
+            node.handle_brush()
             if node.useOdom:
                 node.odomPub()
             if node.useLaser:
                 node.laserPub()
             node.handle_cmd_vel()
-        except:
-             break
+        except KeyboardInterrupt:
+            break
+        except Exception as exc:
+            node.get_logger().error('Error in main loop: %s' % exc)
+            break
 
     # Destroy the node explicitly
     # (optional - otherwise it will be done automatically
