@@ -48,6 +48,15 @@ Run Driver:
 
 ros2 launch neatonav2 base_launch.py neato_port:=<your_port> (default /dev/ttyACM0)
 
+Control the brush (1200 RPM when enabled):
+
+```sh
+ros2 service call /brush neato_interfaces/srv/BrushOnOff "{brush_enable: true}"
+ros2 service call /brush neato_interfaces/srv/BrushOnOff "{brush_enable: false}"
+```
+
+The service acknowledges the request; the serial command is sent by the main loop afterward.
+
 Run SLAM:
 
 ros2 launch neatonav2 slam_launch.py
